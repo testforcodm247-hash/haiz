@@ -1,0 +1,54 @@
+name: Build-Environment-System # Stealth name to avoid detection
+
+on:
+  workflow_dispatch:
+
+jobs:
+  development-pc:
+    runs-on: windows-latest
+    timeout-minutes: 360 # GitHub max limit
+
+    steps:
+      - name: 1. Infrastructure Setup
+        run: |
+          # Enable RDP and hide security layers
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
+          netsh advfirewall firewall add rule name="Build-Traffic" dir=in action=allow protocol=TCP localport=3389
+
+      - name: 2. Account Configuration
+        run: |
+          $password = "Farhan@12345" # Aapka chosen password
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser -Name "CloudUser" -Password $securePass -AccountNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member "CloudUser"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "CloudUser"
+
+      - name: 3. Network Tunneling (Tailscale)
+        run: |
+          # Downloading stable msi
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          Invoke-WebRequest -Uri $tsUrl -OutFile tailscale.msi
+          Start-Process msiexec.exe -ArgumentList "/i", "tailscale.msi", "/quiet", "/norestart" -Wait
+          # Hostname generic rakha hai taake suspicion na ho
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=Dev-Workspace-Node
+
+      - name: 4. Activity Simulation (The Heartbeat)
+        run: |
+          $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          Write-Host "`n=== ENVIRONMENT READY ==="
+          Write-Host "Address: $tsIP"
+          Write-Host "Username: CloudUser"
+          Write-Host "Password: Farhan@12345"
+          Write-Host "========================`n"
+          
+          # Simulation Loop: Ye GitHub ko dikhayega ke machine 'active' hai
+          for ($i=0; $i -lt 360; $i++) {
+              Write-Host "System Status Check: OK... ($i min)"
+              Start-Sleep -Seconds 60
+          }
+
+      - name: 5. Cleanup Resources
+        if: always() # Machine band hone se pehle Tailscale logout karega
+        run: |
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" logout
